@@ -9,7 +9,6 @@ class AppOpcode(IntEnum):
     APP_CMD_MSM_RESET = 0x7003
     APP_CMD_MSM_LOWPOWER = 0x7004
     APP_CMD_MSM_FAULT = 0x7005
-    APP_CMD_MSM_DONE = 0x7006
     APP_CMD_MSM_SET_STATE = 0x7007
     APP_CMD_LASER_ENABLE = 0x7010
     APP_CMD_LASER_BIAS = 0x7011
@@ -55,12 +54,12 @@ LASER_SETTINGS = {
     'apc':    Command('set laser {lane} apc {value}',    AppOpcode.APP_CMD_LASER_APC, (0, 1)),
 }
 
-# MSM test controls
+# MSM controls. SET_MSM_STATE is an internal test command; MSM_SIGNALS model
+# the inputs that normally arrive from CMIS or SafetyTask.
 GET_MSM_STATUS = Command('get msm status')
 SET_MSM_STATE = Command('set msm state {value}', AppOpcode.APP_CMD_MSM_SET_STATE, (0, len(MSM_STATES) - 1))
-MSM_INPUTS = {
+MSM_SIGNALS = {
     'reset':    Command('set msm reset {value}',    AppOpcode.APP_CMD_MSM_RESET, (0, 1)),
     'lowpower': Command('set msm lowpower {value}', AppOpcode.APP_CMD_MSM_LOWPOWER, (0, 1)),
     'fault':    Command('set msm fault {value}',    AppOpcode.APP_CMD_MSM_FAULT, (0, 1)),
 }
-MSM_DONE = Command('set msm done 1', AppOpcode.APP_CMD_MSM_DONE)
