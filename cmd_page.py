@@ -11,6 +11,8 @@ class CommandPage(QtWidgets.QWidget):
 
     def button(self, label, command, **parameters):
         button = QtWidgets.QPushButton(label)
+        if command.opcode is not None:
+            button.setObjectName('actionButton')
         def send_command():
             # Read widget values when clicked, not when the page is constructed.
             values = {key: value() if callable(value) else value

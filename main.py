@@ -3,6 +3,7 @@
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 import serial
 from serial.tools import list_ports
 from PyQt5 import QtCore, QtWidgets
@@ -11,9 +12,173 @@ from laser_page import LaserPage
 from msm_page import MsmPage
 from system_page import SystemPage
 
+
+APP_STYLE = '''
+QMainWindow, QWidget {
+    background: #0d100c;
+    color: #e5e2d4;
+    font-family: "Bahnschrift", "Segoe UI", "Noto Sans", sans-serif;
+    font-size: 16px;
+}
+QMainWindow#mainWindow {
+    background: #080a07;
+}
+QFrame#titleBar {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                stop:0 #171b12, stop:0.58 #2a3020, stop:1 #11150e);
+    border: 1px solid #6f803d;
+    border-radius: 9px;
+    background-image: url(TACTICAL_CAMO);
+    background-repeat: repeat;
+    background-position: center;
+}
+QLabel#appTitle {
+    color: #f0ecd7;
+    font-size: 29px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+QLabel#appSubtitle {
+    color: #a3b872;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1px;
+}
+QLabel#headerBadge {
+    background: #1e2114;
+    border: 1px solid #b78b3b;
+    border-radius: 11px;
+    color: #e8ce8a;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    padding: 5px 10px;
+}
+QLabel#connectionStatus {
+    background: #171c11;
+    border: 1px solid #708643;
+    border-radius: 6px;
+    color: #c4e384;
+    font-weight: 600;
+    padding: 7px 10px;
+}
+QGroupBox {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #1a1e15, stop:1 #10130d);
+    border: 1px solid #4e5d30;
+    border-radius: 8px;
+    color: #c2d989;
+    font-weight: 700;
+    margin-top: 14px;
+    padding: 13px 10px 10px 10px;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 11px;
+    padding: 0 6px;
+}
+QPushButton {
+    background: #24291a;
+    border: 1px solid #63733c;
+    border-radius: 5px;
+    color: #fff9e6;
+    font-family: "Segoe UI", "Noto Sans", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    min-height: 18px;
+    padding: 6px 13px;
+}
+QPushButton:hover { background: #353d22; border-color: #bbc86d; }
+QPushButton:pressed { background: #151a0e; }
+QPushButton:disabled { background: #171914; border-color: #32382a; color: #696c5e; }
+QPushButton#connectButton {
+    background: #537a22;
+    border-color: #b6df64;
+    color: #ffffff;
+    min-width: 94px;
+}
+QPushButton#connectButton:hover { background: #6b9630; }
+QPushButton#actionButton {
+    background: #526f27;
+    border-color: #d5dc8c;
+    color: #fffceb;
+}
+QPushButton#actionButton:hover {
+    background: #668b32;
+    border-color: #fff0ad;
+}
+QComboBox, QSpinBox {
+    background: #0b0e0a;
+    border: 1px solid #596a38;
+    border-radius: 4px;
+    color: #e6e4d7;
+    min-height: 20px;
+    padding: 3px 7px;
+}
+QComboBox:hover, QSpinBox:hover { border-color: #c2d471; }
+QComboBox QAbstractItemView {
+    background: #151911;
+    border: 1px solid #708643;
+    color: #e6e4d7;
+    selection-background-color: #4b6128;
+}
+QTabWidget::pane {
+    border: 1px solid #4f5d31;
+    background: #10130d;
+    top: -1px;
+}
+QTabBar::tab {
+    background: #1a1e15;
+    border: 1px solid #46542c;
+    border-bottom: 0;
+    color: #aeb791;
+    min-width: 95px;
+    padding: 8px 16px;
+}
+QTabBar::tab:selected {
+    background: #37401f;
+    border-color: #c59a49;
+    color: #fff4cb;
+    font-weight: 700;
+}
+QTabBar::tab:hover:!selected { background: #2b321c; color: #e7e5d4; }
+QTableWidget {
+    background: #0d100c;
+    alternate-background-color: #151911;
+    border: 1px solid #4c5930;
+    gridline-color: #3d472a;
+    color: #ebe7d8;
+    selection-background-color: #52692d;
+    selection-color: #ffffff;
+}
+QHeaderView::section {
+    background: #394421;
+    border: 0;
+    border-right: 1px solid #6b7a43;
+    border-bottom: 1px solid #8b7335;
+    color: #f0eccf;
+    font-weight: 700;
+    padding: 6px;
+}
+QPlainTextEdit#consoleLog {
+    background: #080a07;
+    border: 1px solid #596a38;
+    color: #bedb80;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 15px;
+    selection-background-color: #4d632c;
+}
+QSplitter::handle { background: #4b5831; height: 4px; }
+QScrollBar:vertical { background: #0c0f0a; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #66783d; min-height: 24px; border-radius: 4px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+'''
+
+
 class Window(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setObjectName('mainWindow')
         self.setWindowTitle('ELSFP UART Tool — 8 Lane')
         self.resize(1120, 780)
         self.port = None
@@ -26,15 +191,36 @@ class Window(QtWidgets.QMainWindow):
         self.query_until = 0
         root = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(root)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
         self.setCentralWidget(root)
+
+        title_bar = QtWidgets.QFrame()
+        title_bar.setObjectName('titleBar')
+        header = QtWidgets.QHBoxLayout(title_bar)
+        header.setContentsMargins(16, 10, 16, 10)
+        header_text = QtWidgets.QVBoxLayout()
+        title = QtWidgets.QLabel('ELSFP // TACTICAL CONSOLE')
+        title.setObjectName('appTitle')
+        subtitle = QtWidgets.QLabel('8-LANE MODULE CONTROL // UART DIAGNOSTICS')
+        subtitle.setObjectName('appSubtitle')
+        header_text.addWidget(title)
+        header_text.addWidget(subtitle)
+        header.addLayout(header_text)
+        header.addStretch()
+        badge = QtWidgets.QLabel('UART // CMIS // 08')
+        badge.setObjectName('headerBadge')
+        header.addWidget(badge)
+        layout.addWidget(title_bar)
+
         link = QtWidgets.QHBoxLayout()
         self.ports = QtWidgets.QComboBox(); self.ports.setEditable(True)
         refresh = QtWidgets.QPushButton('Refresh ports'); refresh.clicked.connect(self.refresh_ports)
         self.baud = QtWidgets.QComboBox(); self.baud.addItems(['115200', '9600', '57600', '230400'])
-        self.connect_button = QtWidgets.QPushButton('Connect'); self.connect_button.clicked.connect(self.toggle)
+        self.connect_button = QtWidgets.QPushButton('Connect'); self.connect_button.setObjectName('connectButton'); self.connect_button.clicked.connect(self.toggle)
         for widget in (QtWidgets.QLabel('Port'), self.ports, refresh, QtWidgets.QLabel('Baud'), self.baud, self.connect_button): link.addWidget(widget)
         layout.addLayout(link)
-        self.status = QtWidgets.QLabel('Disconnected'); layout.addWidget(self.status)
+        self.status = QtWidgets.QLabel('Disconnected'); self.status.setObjectName('connectionStatus'); layout.addWidget(self.status)
         self.tabs = QtWidgets.QTabWidget()
         self.laser_page = LaserPage()
         self.msm_page = MsmPage()
@@ -48,7 +234,7 @@ class Window(QtWidgets.QMainWindow):
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         self.splitter.addWidget(self.tabs)
         layout.addWidget(self.splitter, 1)
-        self.log = QtWidgets.QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(5000)
+        self.log = QtWidgets.QPlainTextEdit(); self.log.setObjectName('consoleLog'); self.log.setReadOnly(True); self.log.setMaximumBlockCount(5000)
         self.splitter.addWidget(self.log)
         self.splitter.setSizes([540, 180])
         actions = QtWidgets.QHBoxLayout()
@@ -170,5 +356,7 @@ class Window(QtWidgets.QMainWindow):
 
 if __name__ == '__main__':
     app = QtWidgets.QApplication(sys.argv)
+    camo_path = Path(__file__).resolve().with_name('tactical_camo.svg')
+    app.setStyleSheet(APP_STYLE.replace('TACTICAL_CAMO', str(camo_path)))
     window = Window(); window.show()
     sys.exit(app.exec_())
