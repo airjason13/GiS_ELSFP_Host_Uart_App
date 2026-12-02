@@ -104,5 +104,8 @@ class MsmPage(CommandPage):
 
     def reset(self):
         self.observed.setText('Current state: —')
+        self.clear_path()
+
+    def clear_path(self):
         self.path_states.clear()
         self.path.setText('—')

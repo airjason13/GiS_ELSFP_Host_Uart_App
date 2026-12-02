@@ -107,7 +107,7 @@ QPushButton#actionButton:hover {
     background: #668b32;
     border-color: #fff0ad;
 }
-QComboBox, QSpinBox {
+QComboBox, QSpinBox, QLineEdit {
     background: #0b0e0a;
     border: 1px solid #596a38;
     border-radius: 4px;
@@ -175,6 +175,59 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 '''
 
 
+class LogWindow(QtWidgets.QDialog):
+    cleared = QtCore.pyqtSignal()
+    command_submitted = QtCore.pyqtSignal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle('ELSFP UART Log')
+        self.resize(760, 520)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        self.log = QtWidgets.QPlainTextEdit()
+        self.log.setObjectName('consoleLog')
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(5000)
+        layout.addWidget(self.log)
+
+        command_row = QtWidgets.QHBoxLayout()
+        self.command_input = QtWidgets.QLineEdit()
+        self.command_input.setMaxLength(64)
+        self.command_input.setPlaceholderText('Type a UART command, then press Enter')
+        self.command_input.returnPressed.connect(self.submit_command)
+        send = QtWidgets.QPushButton('Send command')
+        send.setObjectName('actionButton')
+        send.clicked.connect(self.submit_command)
+        command_row.addWidget(QtWidgets.QLabel('Command'))
+        command_row.addWidget(self.command_input, 1)
+        command_row.addWidget(send)
+        layout.addLayout(command_row)
+
+        actions = QtWidgets.QHBoxLayout()
+        self.always_on_top = QtWidgets.QCheckBox('Always on top')
+        self.always_on_top.toggled.connect(self.set_always_on_top)
+        clear = QtWidgets.QPushButton('Clear log')
+        clear.clicked.connect(self.cleared.emit)
+        close = QtWidgets.QPushButton('Close')
+        close.clicked.connect(self.close)
+        actions.addWidget(self.always_on_top)
+        actions.addStretch()
+        actions.addWidget(clear)
+        actions.addWidget(close)
+        layout.addLayout(actions)
+
+    def set_always_on_top(self, enabled):
+        self.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, enabled)
+        self.show()
+
+    def submit_command(self):
+        command = self.command_input.text().strip()
+        if command:
+            self.command_submitted.emit(command)
+            self.command_input.clear()
+
+
 class Window(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -189,6 +242,7 @@ class Window(QtWidgets.QMainWindow):
         self.tx_buttons = []
         self.setting_buttons = []
         self.query_until = 0
+        self.log_window = None
         root = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(root)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -238,9 +292,10 @@ class Window(QtWidgets.QMainWindow):
         self.splitter.addWidget(self.log)
         self.splitter.setSizes([540, 180])
         actions = QtWidgets.QHBoxLayout()
-        clear = QtWidgets.QPushButton('Clear log'); clear.clicked.connect(self.log.clear)
+        open_log = QtWidgets.QPushButton('Open log window'); open_log.clicked.connect(self.open_log_window)
+        clear = QtWidgets.QPushButton('Clear log'); clear.clicked.connect(self.clear_log)
         save = QtWidgets.QPushButton('Save log'); save.clicked.connect(self.save_log)
-        actions.addWidget(clear); actions.addWidget(save); layout.addLayout(actions)
+        actions.addWidget(open_log); actions.addWidget(clear); actions.addWidget(save); layout.addLayout(actions)
         self.timer = QtCore.QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(20)
         self.refresh_ports(); self.reset_table(); self.update_buttons()
 
@@ -254,7 +309,32 @@ class Window(QtWidgets.QMainWindow):
             for col in range(8): self.table.setItem(row, col, QtWidgets.QTableWidgetItem(str(row + 1) if col == 0 else '—'))
 
     def append(self, direction, text):
-        self.log.appendPlainText(f'{datetime.now():%H:%M:%S.%f}'[:-3] + f' {direction} {text}')
+        line = f'{datetime.now():%H:%M:%S.%f}'[:-3] + f' {direction} {text}'
+        self.log.appendPlainText(line)
+        if self.log_window is not None and self.log_window.isVisible():
+            self.log_window.log.appendPlainText(line)
+
+    def open_log_window(self):
+        if self.log_window is None:
+            self.log_window = LogWindow(self)
+            self.log_window.cleared.connect(self.clear_log)
+            self.log_window.command_submitted.connect(self.send_manual_command)
+        self.log_window.log.setPlainText(self.log.toPlainText())
+        self.log_window.show()
+        self.log_window.raise_()
+        self.log_window.activateWindow()
+
+    def clear_log(self):
+        self.log.clear()
+        if self.log_window is not None:
+            self.log_window.log.clear()
+        self.msm_page.clear_path()
+
+    def send_manual_command(self, command):
+        if self.port is None:
+            self.status.setText('Connect before sending a command')
+            return
+        self.send(command)
 
     def update_buttons(self):
         ready = self.port is not None and time.monotonic() >= self.query_until
@@ -288,7 +368,7 @@ class Window(QtWidgets.QMainWindow):
     def send(self, command, opcode=None):
         if not self.port or (opcode is not None and self.pending) or time.monotonic() < self.query_until: return
         try:
-            # No raw/manual commands: enforce the firmware's 64-byte line limit.
+            # Enforce the firmware's 64-byte line limit for every UART command.
             data = command.encode('ascii')
             if len(data) > 64: raise ValueError('Command exceeds 64 bytes')
             if opcode is not None:
