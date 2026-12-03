@@ -1,11 +1,16 @@
 import re
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 import commands as cmd
 from cmd_page import CommandPage
 
 
 class MsmPage(CommandPage):
     POWER_MODES = {0: 'Unknown', 1: 'Low', 2: 'High'}
+    SIGNAL_LED_COLORS = {
+        'reset': '#e2a83b',
+        'lowpower': '#8ac6e8',
+        'fault': '#ed5a5a',
+    }
 
     def __init__(self):
         super().__init__()
@@ -16,6 +21,10 @@ class MsmPage(CommandPage):
         self.observed = QtWidgets.QLabel('Current state: —')
         status_layout.addWidget(self.observed)
         status_layout.addWidget(self.button('Refresh MSM status', cmd.GET_MSM_STATUS))
+        refresh_all = QtWidgets.QPushButton('Refresh all signals')
+        refresh_all.clicked.connect(self.refresh_all_signals)
+        self.tx_buttons.append(refresh_all)
+        status_layout.addWidget(refresh_all)
         layout.addWidget(status_group)
 
         force_group = QtWidgets.QGroupBox('Internal State Test')
@@ -35,13 +44,14 @@ class MsmPage(CommandPage):
         force_layout.addWidget(force_state, 1, 2)
         layout.addWidget(force_group)
 
-        signal_group = QtWidgets.QGroupBox('Signal Simulation')
+        signal_group = QtWidgets.QGroupBox('MSM Signals')
         grid = QtWidgets.QGridLayout(signal_group)
         signal_description = QtWidgets.QLabel(
-            'Simulate a state-machine input. The MSM still decides whether a transition is valid.')
+            'Send a normal state-machine input. The MSM decides whether a transition is valid.')
         signal_description.setWordWrap(True)
-        grid.addWidget(signal_description, 0, 0, 1, 3)
+        grid.addWidget(signal_description, 0, 0, 1, 4)
         self.inputs = {}
+        self.signal_leds = {}
         fields = (
             ('reset', 'Software reset request', ('Inactive (0)', 'Active (1)')),
             ('lowpower', 'Host LowPwrS', ('Deasserted (0)', 'Asserted (1)')),
@@ -52,10 +62,28 @@ class MsmPage(CommandPage):
             for number, text in enumerate(values):
                 value.addItem(text, number)
             self.inputs[field] = value
-            grid.addWidget(QtWidgets.QLabel(label), row, 0)
+            field_label = QtWidgets.QLabel(label)
+            led = QtWidgets.QLabel()
+            led.setFixedSize(13, 13)
+            led.setToolTip('Read from firmware')
+            self.signal_leds[field] = led
+            self._set_signal_led(field, False)
+            label_layout = QtWidgets.QHBoxLayout()
+            label_layout.setContentsMargins(0, 0, 0, 0)
+            label_layout.addWidget(field_label)
+            label_layout.addStretch()
+            label_layout.addWidget(led)
+            label_widget = QtWidgets.QWidget()
+            label_widget.setLayout(label_layout)
+            grid.addWidget(label_widget, row, 0)
             grid.addWidget(value, row, 1)
-            grid.addWidget(self.button('Apply signal', cmd.MSM_SIGNALS[field],
-                                        value=value.currentData), row, 2)
+            grid.addWidget(self.button('Read', cmd.MSM_READS[field]), row, 2)
+            apply = self.button('Apply signal', cmd.MSM_SIGNALS[field],
+                                value=value.currentData)
+            apply.clicked.connect(
+                lambda _checked=False, signal=field, selection=value:
+                self._set_signal_led(signal, selection.currentData() != 0))
+            grid.addWidget(apply, row, 3)
         layout.addWidget(signal_group)
 
         path_group = QtWidgets.QGroupBox('State Path')
@@ -71,6 +99,27 @@ class MsmPage(CommandPage):
         layout.addStretch()
 
         self.path_states = []
+        self.signal_refresh_queue = []
+
+    def _set_signal_led(self, field, active):
+        color = self.SIGNAL_LED_COLORS[field] if active else '#363b32'
+        border = color if active else '#59604f'
+        border_width = 2 if active else 1
+        self.signal_leds[field].setStyleSheet(
+            f'background: {color}; border: {border_width}px solid {border}; border-radius: 6px;')
+
+    def refresh_all_signals(self):
+        self.signal_refresh_queue = [
+            cmd.GET_MSM_RESET,
+            cmd.GET_MSM_LOWPOWER,
+            cmd.GET_MSM_FAULT,
+        ]
+        self._read_next_signal()
+
+    def _read_next_signal(self):
+        if self.signal_refresh_queue:
+            command = self.signal_refresh_queue.pop(0)
+            self.command.emit(command.build(), command.opcode)
 
     def append_state(self, state):
         if not self.path_states or self.path_states[-1] != state:
@@ -91,6 +140,13 @@ class MsmPage(CommandPage):
                 f'Current state: {match[1]}   |   Power: {power}   |   Sequence: {match[2]}')
         elif '[CMD] module: not published' in line:
             self.observed.setText('Current state: not published')
+
+        signal = re.search(r'\[CMD\] MSM (reset|lowpower|fault)=(\d+)', line)
+        if signal:
+            field, value = signal[1], int(signal[2])
+            self.inputs[field].setCurrentIndex(value)
+            self._set_signal_led(field, value != 0)
+            QtCore.QTimer.singleShot(0, self._read_next_signal)
 
         transition = re.search(r'\[MSM\]\s+(\w+)\s+->\s+(\w+)', line)
         if transition:

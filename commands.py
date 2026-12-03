@@ -54,10 +54,18 @@ LASER_SETTINGS = {
     'apc':    Command('set laser {lane} apc {value}',    AppOpcode.APP_CMD_LASER_APC, (0, 1)),
 }
 
-# MSM controls. SET_MSM_STATE is an internal test command; MSM_SIGNALS model
-# the inputs that normally arrive from CMIS or SafetyTask.
+# MSM controls. SET_MSM_STATE is an internal test command; MSM_SIGNALS use
+# the same input path that CMIS or SafetyTask will use.
 GET_MSM_STATUS = Command('get msm status')
+GET_MSM_RESET = Command('get msm reset')
+GET_MSM_LOWPOWER = Command('get msm lowpower')
+GET_MSM_FAULT = Command('get msm fault')
 SET_MSM_STATE = Command('set msm state {value}', AppOpcode.APP_CMD_MSM_SET_STATE, (0, len(MSM_STATES) - 1))
+MSM_READS = {
+    'reset': GET_MSM_RESET,
+    'lowpower': GET_MSM_LOWPOWER,
+    'fault': GET_MSM_FAULT,
+}
 MSM_SIGNALS = {
     'reset':    Command('set msm reset {value}',    AppOpcode.APP_CMD_MSM_RESET, (0, 1)),
     'lowpower': Command('set msm lowpower {value}', AppOpcode.APP_CMD_MSM_LOWPOWER, (0, 1)),

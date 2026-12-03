@@ -408,6 +408,10 @@ class Window(QtWidgets.QMainWindow):
 
     def on_line(self, line):
         self.append('RX', line)
+        # Text queries have no request ID. A Cmd response releases the next
+        # queued UI query, while setting commands remain governed by pending.
+        if self.pending is None and line.startswith('[CMD]'):
+            self.query_until = 0
         self.msm_page.receive(line)
         self.system_page.receive(line)
         row = self.state.parse(line)
