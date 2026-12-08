@@ -7,7 +7,9 @@ class ConsoleState:
         self.rows = [{} for _ in range(8)]
 
     def parse(self, line):
-        header = re.search(r'\[CMD\] Laser Lane ([1-8]) requested', line)
+        # Current firmware prints "[CMD] Laser Lane N:".  Keep the parser
+        # tolerant of the former "requested" suffix during firmware updates.
+        header = re.search(r'\[CMD\] Laser Lane ([1-8])(?::| requested)', line)
         if header:
             self.lane = int(header[1]) - 1
             self.rows[self.lane] = {}

@@ -11,6 +11,7 @@ from protocol import ConsoleState, Pending
 from laser_page import LaserPage
 from msm_page import MsmPage
 from system_page import SystemPage
+from thermal_page import ThermalPage
 
 
 APP_STYLE = '''
@@ -279,7 +280,8 @@ class Window(QtWidgets.QMainWindow):
         self.laser_page = LaserPage()
         self.msm_page = MsmPage()
         self.system_page = SystemPage()
-        for title, page in [('Laser', self.laser_page), ('MSM', self.msm_page), ('System', self.system_page)]:
+        self.thermal_page = ThermalPage()
+        for title, page in [('Laser', self.laser_page), ('Thermal', self.thermal_page), ('MSM', self.msm_page), ('System', self.system_page)]:
             self.tabs.addTab(page, title)
             page.command.connect(self.send)
             self.tx_buttons.extend(page.tx_buttons)
@@ -349,7 +351,7 @@ class Window(QtWidgets.QMainWindow):
         try:
             self.port = serial.Serial(self.ports.currentText().strip(), int(self.baud.currentText()), timeout=0, write_timeout=0.2, rtscts=False, dsrdtr=False, xonxoff=False)
             self.buffer.clear(); self.pending = None; self.state = ConsoleState(); self.reset_table()
-            self.msm_page.reset(); self.system_page.reset(); self.query_until = 0
+            self.msm_page.reset(); self.thermal_page.reset(); self.system_page.reset(); self.query_until = 0
             self.connect_button.setText('Disconnect'); self.status.setText('Connected')
             self.append('INFO', 'Connected')
         except (serial.SerialException, ValueError, OSError) as exc:
@@ -362,7 +364,7 @@ class Window(QtWidgets.QMainWindow):
             except (serial.SerialException, OSError): pass
         self.port = None; self.pending = None; self.buffer.clear()
         self.state.lane = None
-        self.reset_table(); self.msm_page.reset(); self.system_page.reset()
+        self.reset_table(); self.msm_page.reset(); self.thermal_page.reset(); self.system_page.reset()
         self.connect_button.setText('Connect'); self.status.setText(reason); self.append('INFO', reason); self.update_buttons()
 
     def send(self, command, opcode=None):
@@ -413,6 +415,7 @@ class Window(QtWidgets.QMainWindow):
         if self.pending is None and line.startswith('[CMD]'):
             self.query_until = 0
         self.msm_page.receive(line)
+        self.thermal_page.receive(line)
         self.system_page.receive(line)
         row = self.state.parse(line)
         if row is not None:

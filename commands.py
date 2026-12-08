@@ -14,6 +14,9 @@ class AppOpcode(IntEnum):
     APP_CMD_LASER_BIAS = 0x7011
     APP_CMD_LASER_POWER = 0x7012
     APP_CMD_LASER_APC = 0x7013
+    APP_CMD_TEC_TEMPERATURE = 0x7020
+    APP_CMD_TEC_CURRENT = 0x7021
+    APP_CMD_MODULE_TEMPERATURE = 0x7022
 
 
 MSM_STATES = ('Resetting', 'Reset', 'MgmtInit', 'ModuleLowPwr',
@@ -71,3 +74,14 @@ MSM_SIGNALS = {
     'lowpower': Command('set msm lowpower {value}', AppOpcode.APP_CMD_MSM_LOWPOWER, (0, 1)),
     'fault':    Command('set msm fault {value}',    AppOpcode.APP_CMD_MSM_FAULT, (0, 1)),
 }
+
+
+# Thermal telemetry. TEC number is 1-based in the UART command; firmware
+# converts it to the zero-based controller index carried in the message.
+GET_THERMAL_STATUS = Command('get thermal status')
+SET_TEC_TEMPERATURE = Command(
+    'set tec temperature {tec} {value}', AppOpcode.APP_CMD_TEC_TEMPERATURE, (-40000, 125000))
+SET_TEC_CURRENT = Command(
+    'set tec current {tec} {value}', AppOpcode.APP_CMD_TEC_CURRENT, (-2000, 2000))
+SET_MODULE_TEMPERATURE = Command(
+    'set module temperature {value}', AppOpcode.APP_CMD_MODULE_TEMPERATURE, (-40000, 125000))
