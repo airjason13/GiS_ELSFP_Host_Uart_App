@@ -78,7 +78,9 @@ MSM_SIGNALS = {
 
 # Thermal telemetry. TEC number is 1-based in the UART command; firmware
 # converts it to the zero-based controller index carried in the message.
-GET_THERMAL_STATUS = Command('get thermal status')
+GET_TEC_TEMPERATURE = Command('get tec temperature {tec}')
+GET_TEC_CURRENT = Command('get tec current {tec}')
+GET_MODULE_TEMPERATURE = Command('get module temperature')
 SET_TEC_TEMPERATURE = Command(
     'set tec temperature {tec} {value}', AppOpcode.APP_CMD_TEC_TEMPERATURE, (-40000, 125000))
 SET_TEC_CURRENT = Command(

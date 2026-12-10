@@ -2,6 +2,7 @@
 """ELSFP UART bench console. Never sends settings automatically."""
 import sys
 import time
+import re
 from datetime import datetime
 from pathlib import Path
 import serial
@@ -62,6 +63,47 @@ QLabel#connectionStatus {
     color: #c4e384;
     font-weight: 600;
     padding: 7px 10px;
+}
+QFrame#systemSummary {
+    background: #151a10;
+    border: 1px solid #60763a;
+    border-radius: 6px;
+}
+QLabel#summaryTitle {
+    color: #c4d96f;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+QLabel#summaryValue {
+    background: #0b0e0a;
+    border: 1px solid #3f4b2a;
+    border-radius: 4px;
+    color: #f0ecd7;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    padding: 5px 8px;
+}
+QFrame#thermalCard {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #202819, stop:1 #10150d);
+    border: 1px solid #4f6334;
+    border-radius: 4px;
+}
+QLabel#thermalName {
+    color: #b7cc7c;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+QLabel#thermalValue {
+    color: #f4edcf;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-weight: 700;
+}
+QLabel#thresholdHint {
+    color: #d8b85c;
+    font-size: 12px;
+    font-weight: 600;
 }
 QGroupBox {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -243,6 +285,7 @@ class Window(QtWidgets.QMainWindow):
         self.tx_buttons = []
         self.setting_buttons = []
         self.query_until = 0
+        self.summary_refresh_queue = []
         self.log_window = None
         root = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(root)
@@ -273,14 +316,34 @@ class Window(QtWidgets.QMainWindow):
         refresh = QtWidgets.QPushButton('Refresh ports'); refresh.clicked.connect(self.refresh_ports)
         self.baud = QtWidgets.QComboBox(); self.baud.addItems(['115200', '9600', '57600', '230400'])
         self.connect_button = QtWidgets.QPushButton('Connect'); self.connect_button.setObjectName('connectButton'); self.connect_button.clicked.connect(self.toggle)
-        for widget in (QtWidgets.QLabel('Port'), self.ports, refresh, QtWidgets.QLabel('Baud'), self.baud, self.connect_button): link.addWidget(widget)
+        self.status = QtWidgets.QLabel('Disconnected'); self.status.setObjectName('connectionStatus')
+        for widget in (QtWidgets.QLabel('Port'), self.ports, refresh, QtWidgets.QLabel('Baud'), self.baud, self.connect_button, self.status): link.addWidget(widget)
         layout.addLayout(link)
-        self.status = QtWidgets.QLabel('Disconnected'); self.status.setObjectName('connectionStatus'); layout.addWidget(self.status)
+
+        summary = QtWidgets.QFrame()
+        summary.setObjectName('systemSummary')
+        summary_layout = QtWidgets.QHBoxLayout(summary)
+        summary_layout.setContentsMargins(8, 4, 8, 4)
+        summary_layout.setSpacing(5)
+        thermal_title = QtWidgets.QLabel('THERMAL')
+        thermal_title.setObjectName('summaryTitle')
+        summary_layout.addWidget(thermal_title)
+        self.thermal_cards = [self._thermal_card(summary_layout, name)
+                              for name in ('TEC1', 'TEC2', 'MOD')]
+        self.summary_msm = self._summary_field(summary_layout, 'MSM', '—')
+        self.summary_ddm = self._summary_field(summary_layout, 'DDM', 'Alarm: —  Warning: —')
+        refresh_summary = QtWidgets.QPushButton('Refresh')
+        refresh_summary.setObjectName('actionButton')
+        refresh_summary.clicked.connect(self.refresh_summary)
+        summary_layout.addWidget(refresh_summary)
+        layout.addWidget(summary)
+
         self.tabs = QtWidgets.QTabWidget()
         self.laser_page = LaserPage()
         self.msm_page = MsmPage()
         self.system_page = SystemPage()
         self.thermal_page = ThermalPage()
+        self.thermal_page.refresh_requested.connect(self.refresh_thermal_page)
         for title, page in [('Laser', self.laser_page), ('Thermal', self.thermal_page), ('MSM', self.msm_page), ('System', self.system_page)]:
             self.tabs.addTab(page, title)
             page.command.connect(self.send)
@@ -299,7 +362,7 @@ class Window(QtWidgets.QMainWindow):
         save = QtWidgets.QPushButton('Save log'); save.clicked.connect(self.save_log)
         actions.addWidget(open_log); actions.addWidget(clear); actions.addWidget(save); layout.addLayout(actions)
         self.timer = QtCore.QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(20)
-        self.refresh_ports(); self.reset_table(); self.update_buttons()
+        self.refresh_ports(); self.reset_table(); self.reset_summary(); self.update_buttons()
 
     def refresh_ports(self):
         current = self.ports.currentText(); self.ports.clear()
@@ -309,6 +372,207 @@ class Window(QtWidgets.QMainWindow):
     def reset_table(self):
         for row in range(8):
             for col in range(8): self.table.setItem(row, col, QtWidgets.QTableWidgetItem(str(row + 1) if col == 0 else '—'))
+
+    @staticmethod
+    def _summary_field(layout, title, initial):
+        section = QtWidgets.QVBoxLayout()
+        label = QtWidgets.QLabel(title)
+        label.setObjectName('summaryTitle')
+        value = QtWidgets.QLabel(initial)
+        value.setObjectName('summaryValue')
+        section.addWidget(label)
+        section.addWidget(value)
+        layout.addLayout(section, 1)
+        return value
+
+    @staticmethod
+    def _thermal_card(layout, name):
+        card = QtWidgets.QFrame()
+        card.setObjectName('thermalCard')
+        card_layout = QtWidgets.QHBoxLayout(card)
+        card_layout.setContentsMargins(6, 2, 6, 2)
+        label = QtWidgets.QLabel(name)
+        label.setObjectName('thermalName')
+        value = QtWidgets.QLabel('—')
+        value.setObjectName('thermalValue')
+        led = QtWidgets.QLabel()
+        led.setFixedSize(12, 12)
+        led.setToolTip('No telemetry received')
+        card_layout.addWidget(label)
+        card_layout.addWidget(value)
+        card_layout.addWidget(led)
+        layout.addWidget(card, 1)
+        return {'frame': card, 'value': value, 'led': led,
+                'known': False, 'temp': '--', 'current': '--'}
+
+    @staticmethod
+    def _format_temperature(text):
+        if text == '--':
+            return '—'
+        return f'{int(text.split()[0]) / 1000.0:.1f}°C'
+
+    @staticmethod
+    def _set_thermal_led(card, state):
+        palette = {
+            'unknown': ('#353b31', '#69705d', '#151912', '#d6d3c5', 'No telemetry received'),
+            'normal': ('#4fae5d', '#b2ef9a', '#15251a', '#c5f0b5', 'Normal'),
+            'warning': ('#d7a72f', '#ffe17a', '#2a2412', '#ffdf81', 'DDM warning'),
+            'alarm': ('#d55353', '#ffabab', '#2b1515', '#ffb2b2', 'DDM alarm'),
+        }
+        color, border, background, text, tip = palette[state]
+        card['frame'].setStyleSheet(
+            f'background: {background}; border: 1px solid {border}; border-radius: 4px;')
+        card['value'].setStyleSheet(f'color: {text};')
+        card['led'].setStyleSheet(
+            f'background: {color}; border: 1px solid {border}; border-radius: 6px;')
+        card['led'].setToolTip(tip)
+
+    def _update_thermal_leds(self):
+        masks = (0x00000005, 0x0000000A, 0x00000010)
+        for card, mask in zip(self.thermal_cards, masks):
+            if self.summary_alarm_bits & mask:
+                state = 'alarm'
+            elif self.summary_warning_bits & mask:
+                state = 'warning'
+            elif card['known']:
+                state = 'normal'
+            else:
+                state = 'unknown'
+            self._set_thermal_led(card, state)
+
+    def reset_summary(self):
+        self.summary_alarm_bits = 0
+        self.summary_warning_bits = 0
+        for card in self.thermal_cards:
+            card['value'].setText('—')
+            card['known'] = False
+            card['temp'] = '--'
+            card['current'] = '--'
+        self._update_thermal_leds()
+        self.summary_msm.setText('—')
+        self.summary_msm.setStyleSheet('')
+        self.summary_ddm.setText('Alarm: —  Warning: —')
+        self.summary_ddm.setStyleSheet('')
+
+    def refresh_summary(self):
+        self._start_read_sequence([
+            'get tec temperature 1',
+            'get tec current 1',
+            'get tec temperature 2',
+            'get tec current 2',
+            'get module temperature',
+            'get msm status',
+            'get ddm status',
+        ], 'Refreshing monitor')
+
+    def refresh_thermal_page(self):
+        self._start_read_sequence([
+            'get tec temperature 1',
+            'get tec current 1',
+            'get tec temperature 2',
+            'get tec current 2',
+            'get module temperature',
+            'get ddm status',
+        ], 'Refreshing thermal')
+
+    def _start_read_sequence(self, commands, status):
+        if (self.port is None or self.pending is not None or self.summary_refresh_queue or
+                time.monotonic() < self.query_until):
+            return
+        self.summary_refresh_queue = list(commands)
+        self.query_until = time.monotonic() + len(commands) * 0.2 + 0.3
+        self.status.setText(status)
+        self._send_next_summary_query()
+        self.update_buttons()
+
+    def _send_next_summary_query(self):
+        if not self.summary_refresh_queue or self.port is None:
+            self.summary_refresh_queue.clear()
+            return
+        command = self.summary_refresh_queue.pop(0)
+        try:
+            payload = command.encode('ascii') + b'\r\n'
+            if self.port.write(payload) != len(payload):
+                raise OSError('Partial write; command state unknown')
+            self.append('TX', command)
+        except (serial.SerialException, OSError) as exc:
+            self.summary_refresh_queue.clear()
+            self.disconnect('TX error: ' + str(exc))
+            return
+        # Every summary query has a short fixed response. Sending sequentially
+        # keeps the firmware's 64-byte command path and existing tabs untouched.
+        QtCore.QTimer.singleShot(180, self._send_next_summary_query)
+
+    def update_summary(self, line):
+        msm = re.search(r'\[CMD\] MSM=(\w+) seq=(\d+) power=(\d+)', line)
+        if msm:
+            power = {0: 'Unknown', 1: 'Low', 2: 'High'}.get(int(msm[3]), msm[3])
+            self.summary_msm.setText(f'{msm[1]} / {power}')
+            colors = {
+                'ModuleReady': '#aeea95',
+                'ModuleFault': '#ff9a9a',
+                'ModuleLowPwr': '#f0d06d',
+                'ModulePwrUp': '#f0d06d',
+                'ModulePwrDn': '#f0d06d',
+                'Resetting': '#93cbed',
+                'Reset': '#93cbed',
+                'MgmtInit': '#93cbed',
+            }
+            color = colors.get(msm[1], '#c7c7bd')
+            self.summary_msm.setStyleSheet(
+                f'border-color: {color}; color: {color}; font-weight: 700;')
+            return
+        tec = re.search(r'\[CMD\] TEC([12]): temp=(--|-?\d+ mdegC) current=(--|-?\d+ mA)', line)
+        if tec:
+            index = int(tec[1]) - 1
+            card = self.thermal_cards[index]
+            card['temp'] = tec[2]
+            card['current'] = tec[3]
+            card['value'].setText(self._format_temperature(tec[2]))
+            card['value'].setToolTip(
+                f'Temperature: {tec[2]}\nTEC current: {tec[3]}')
+            card['known'] = tec[2] != '--' or tec[3] != '--'
+            self._update_thermal_leds()
+            return
+        tec_temp = re.search(r'\[CMD\] TEC([12]) temperature=(--|-?\d+ mdegC)', line)
+        if tec_temp:
+            card = self.thermal_cards[int(tec_temp[1]) - 1]
+            card['temp'] = tec_temp[2]
+            card['value'].setText(self._format_temperature(card['temp']))
+            card['value'].setToolTip(f'Temperature: {card["temp"]}\nTEC current: {card["current"]}')
+            card['known'] = card['temp'] != '--' or card['current'] != '--'
+            self._update_thermal_leds()
+            return
+        tec_current = re.search(r'\[CMD\] TEC([12]) current=(--|-?\d+ mA)', line)
+        if tec_current:
+            card = self.thermal_cards[int(tec_current[1]) - 1]
+            card['current'] = tec_current[2]
+            card['value'].setToolTip(f'Temperature: {card["temp"]}\nTEC current: {card["current"]}')
+            card['known'] = card['temp'] != '--' or card['current'] != '--'
+            self._update_thermal_leds()
+            return
+        module = re.search(r'\[CMD\] Module temperature=(--|-?\d+ mdegC)', line)
+        if module:
+            card = self.thermal_cards[2]
+            card['value'].setText(self._format_temperature(module[1]))
+            card['value'].setToolTip('Module temperature')
+            card['known'] = module[1] != '--'
+            self._update_thermal_leds()
+            return
+        ddm = re.search(r'\[CMD\] DDM: alarm=(0x[\dA-Fa-f]+) warning=(0x[\dA-Fa-f]+)', line)
+        if ddm:
+            self.summary_alarm_bits = int(ddm[1], 16)
+            self.summary_warning_bits = int(ddm[2], 16)
+            self.summary_ddm.setText(f'Alarm: {ddm[1]}  Warning: {ddm[2]}')
+            self.summary_ddm.setToolTip(
+                f'DDM Alarm: {ddm[1]}\nDDM Warning: {ddm[2]}')
+            if int(ddm[1], 16):
+                self.summary_ddm.setStyleSheet('border-color: #d96a6a; color: #ffabab;')
+            elif int(ddm[2], 16):
+                self.summary_ddm.setStyleSheet('border-color: #d6b24c; color: #f4d774;')
+            else:
+                self.summary_ddm.setStyleSheet('border-color: #4e7542; color: #bfe29e;')
+            self._update_thermal_leds()
 
     def append(self, direction, text):
         line = f'{datetime.now():%H:%M:%S.%f}'[:-3] + f' {direction} {text}'
@@ -351,7 +615,7 @@ class Window(QtWidgets.QMainWindow):
         try:
             self.port = serial.Serial(self.ports.currentText().strip(), int(self.baud.currentText()), timeout=0, write_timeout=0.2, rtscts=False, dsrdtr=False, xonxoff=False)
             self.buffer.clear(); self.pending = None; self.state = ConsoleState(); self.reset_table()
-            self.msm_page.reset(); self.thermal_page.reset(); self.system_page.reset(); self.query_until = 0
+            self.msm_page.reset(); self.thermal_page.reset(); self.system_page.reset(); self.reset_summary(); self.query_until = 0
             self.connect_button.setText('Disconnect'); self.status.setText('Connected')
             self.append('INFO', 'Connected')
         except (serial.SerialException, ValueError, OSError) as exc:
@@ -364,7 +628,7 @@ class Window(QtWidgets.QMainWindow):
             except (serial.SerialException, OSError): pass
         self.port = None; self.pending = None; self.buffer.clear()
         self.state.lane = None
-        self.reset_table(); self.msm_page.reset(); self.thermal_page.reset(); self.system_page.reset()
+        self.reset_table(); self.msm_page.reset(); self.thermal_page.reset(); self.system_page.reset(); self.reset_summary()
         self.connect_button.setText('Connect'); self.status.setText(reason); self.append('INFO', reason); self.update_buttons()
 
     def send(self, command, opcode=None):
@@ -417,6 +681,7 @@ class Window(QtWidgets.QMainWindow):
         self.msm_page.receive(line)
         self.thermal_page.receive(line)
         self.system_page.receive(line)
+        self.update_summary(line)
         row = self.state.parse(line)
         if row is not None:
             values = self.state.rows[row]
